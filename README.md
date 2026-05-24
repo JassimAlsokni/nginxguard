@@ -1,124 +1,115 @@
-# NginxGuard Open Source
+# NginxGuard — Nginx Security Lab
 
-Docker-based Vite/React security lab for teaching, presenting, and documenting secure Nginx reverse proxy implementation patterns.
+**A Docker-based, interactive security lab for teaching, demonstrating, and proving hardened Nginx reverse proxy configuration.**
 
-This repository is safe to publish to GitHub. Generated certificates, logs, build output, local environment files, and dependencies are ignored.
+Fire real attack probes against a deliberately vulnerable Nginx instance and a hardened one — side by side — and watch exactly how proper configuration blocks each threat.
+
+---
+
+## What This Is
+
+NginxGuard runs two local websites intentionally. They are not redundant — they are a before/after comparison.
+
+| Target | Port | Purpose |
+|--------|------|---------|
+| Vulnerable baseline | `:8082` | Default-style Nginx with missing controls |
+| Hardened reverse proxy | `:8443` (HTTPS) | Same site after security hardening |
+| HTTP → HTTPS redirect | `:8080` | Enforced upgrade to secure target |
+
+The React frontend lets you fire attack simulations, inspect live logs, diff HTTP response headers, and edit the Nginx config live — all in one place.
+
+---
+
+## Attack Coverage
+
+| Attack | Vulnerable | Hardened | Key Fix |
+|--------|-----------|----------|---------|
+| SQL Injection | ✗ Passes through | ✓ Blocked (HTTP 400) | Query string filtering, `server_tokens off` |
+| Command Injection | ✗ Executes on server | ✓ Blocked (HTTP 403) | Shell metacharacter rejection |
+| Cross-Site Scripting | ✗ Script reflected | ✓ CSP blocks execution | `Content-Security-Policy` header |
+| Path Traversal / LFI | ✗ `../../etc/passwd` accessible | ✓ Normalised and rejected | `merge_slashes`, location restriction |
+| Hidden File Exposure | ✗ `.env`, `.git/config` served | ✓ 403 on all dotfiles | `location ~ /\. { deny all; }` |
+| Missing Security Headers | ✗ 6 headers absent | ✓ All OWASP headers present | Full header block |
+| Clickjacking | ✗ Site embeds in iframe | ✓ Frame-ancestors: none | `X-Frame-Options` + CSP |
+| Rate Limiting / DDoS | ✗ All requests served | ✓ 429 after burst threshold | `limit_req_zone`, `limit_conn` |
+| Server Banner Leak | ✗ Version fingerprinted | ✓ Banner suppressed | `server_tokens off` |
+| TLS Configuration | Legacy protocols accepted | ✓ TLS 1.2/1.3 only | `ssl_protocols TLSv1.2 TLSv1.3` |
+| HTTP Method Abuse | ✗ TRACE, DELETE allowed | ✓ `limit_except GET POST HEAD` | Method allowlist |
+
+---
 
 ## Quick Start
 
-Run this from the project root:
-
 ```bash
 npm install
-npm run lab
-npm run scanner-api
-npm run dev:local
+npm run lab          # Start Docker containers (runs in background)
+npm run scanner-api  # Start local scanner API (keep window open)
+npm run dev:local    # Start React dev server (keep window open)
 ```
 
-Open http://127.0.0.1:5173
+Open: http://127.0.0.1:5173
 
-Keep `npm run scanner-api` running in one PowerShell window and `npm run dev:local` running in another. The Docker lab keeps running in the background after `npm run lab`.
+> Keep `scanner-api` running in one terminal and `dev:local` in another. The Docker lab runs in the background.
 
-## Docker Lab Architecture
+---
 
-NginxGuard intentionally runs two local websites. They are not redundant; they are a before/after comparison.
+## Architecture
 
-```text
-http://localhost:8082      weak baseline target
-https://localhost:8443     hardened secure target
-http://localhost:8080      HTTP endpoint that redirects to HTTPS secure target
+```
+                    ┌─────────────────────────────────────────┐
+                    │           Docker Lab                     │
+                    │                                          │
+  :8082  ───────────►  vulnerable   (bare Nginx, no hardening) │
+                    │                                          │
+  :8080  ───────────►  nginx proxy  ──► app backend            │
+  :8443  ───────────►  (hardened)       (simple Node server)   │
+                    │                                          │
+                    │  certgen  (self-signed TLS cert on init) │
+                    └─────────────────────────────────────────┘
+
+  React frontend  ──►  scanner-api (Node)  ──►  Docker targets
+  :5173               :8787                    :8082 / :8443
 ```
 
-Why two websites:
+**Docker services:**
 
-- The weak baseline target shows a default-style Nginx deployment with missing controls.
-- The hardened target shows the same lesson after Nginx reverse proxy hardening is applied.
-- The tester, validation probes, and logs compare both sides so students can prove the fix, not just read theory.
+| Service | Role |
+|---------|------|
+| `vulnerable` | Bare Nginx static site, port 8082 |
+| `nginx` | Hardened reverse proxy, ports 8080/8443 |
+| `app` | Simple backend behind the hardened proxy |
+| `certgen` | Generates a self-signed TLS certificate on first run |
 
-Docker services:
+---
 
-```text
-vulnerable   weak baseline Nginx static site on port 8082
-nginx        hardened Nginx reverse proxy on ports 8080/8443
-app          simple backend app behind the hardened proxy
-certgen      creates a local self-signed certificate
+## Environment Setup
+
+Copy `.env.example` to `.env.local`:
+
 ```
-
-## Environment
-
-Copy `.env.example` to `.env.local` for local development:
-
-```env
 VITE_APP_NAME=NginxGuard Open Source
 VITE_LOCAL_ANALYSIS_MODE=deterministic
 VITE_SCANNER_API_URL=http://127.0.0.1:8787
 ```
 
-Website Tester uses the local Node scanner API at `VITE_SCANNER_API_URL`. If the API is not running, it falls back to deterministic local profiles and shows that in the result notes. The old `/scanner` URL redirects to `/real-test` so there is only one scanner workflow in the UI.
+If the scanner API is not running, the frontend falls back to deterministic local profiles and shows that in the result notes.
 
-## Checks
+---
 
-```bash
-npm run check
-```
-
-This runs lint, typecheck, and production build.
-
-## Production Build
+## Lab Commands
 
 ```bash
-npm run build
-npm run preview
-```
+npm run lab              # Start all Docker containers
+npm run lab:stop         # Stop all containers
+npm run lab:status       # Check container status
+npm run lab:reload       # Reload Nginx config without restart
 
-## Production Readiness Notes
+npm run lab:logs         # All container logs
+npm run lab:logs:secure      # Hardened target logs only
+npm run lab:logs:vulnerable  # Vulnerable target logs only
 
-The Docker lab uses a local self-signed certificate for repeatable classroom testing. For a real production deployment:
-
-- Replace the self-signed certificate with a certificate from Let's Encrypt or another trusted CA.
-- Mount production certificates into the Nginx container instead of committing them.
-- Keep `ssl_protocols TLSv1.3;` unless your deployment requires legacy client support.
-- Review CSP for the real frontend/backend domains before going live.
-- Keep logs, `.env.local`, generated certificates, `node_modules`, and `dist` out of Git.
-- Run `npm run check` before pushing.
-
-Important files:
-
-```text
-nginx-lab/nginx/conf.d/default.conf       hardened reverse proxy config
-nginx-lab/vulnerable/conf.d/default.conf  weak baseline comparison target
-nginx-lab/docker-compose.yml              local Docker lab
-server/scanner-server.mjs                 local scanner and lab API
-src/                                      React frontend
-demo.ps1                                  Windows presentation proof script
-```
-
-## One-Click Header Proof
-
-Start the local Nginx lab:
-
-```bash
-npm run lab
-```
-
-Then open the app and go to:
-
-```text
-http://127.0.0.1:5173/one-click-vuln-runner
-```
-
-Click **Run All Checks**.
-
-Lab targets:
-
-- Weak baseline HTTP target: http://localhost:8082
-- Hardened HTTPS target: https://localhost:8443
-- Secure HTTP redirect: http://localhost:8080
-
-Stop the lab:
-
-```bash
-npm run lab:stop
+npm run lab:test:secure      # curl test against hardened target
+npm run lab:test:vulnerable  # curl test against vulnerable target
 ```
 
 Verify hardened headers directly:
@@ -127,51 +118,90 @@ Verify hardened headers directly:
 curl -k -I https://localhost:8443
 ```
 
-## Presentation Pages
+---
 
-- Validation probes: http://127.0.0.1:5173/validation-probes
-- Live Docker/Nginx logs: http://127.0.0.1:5173/live-lab-logs
-- Lab config editor: http://127.0.0.1:5173/lab-config-editor
-- Validated test commands: http://127.0.0.1:5173/command-tests
+## UI Pages
 
-Recommended classroom flow:
+| Page | URL | Purpose |
+|------|-----|---------|
+| Attack Simulator | `/` | Fire probes, view terminal output, diff headers |
+| Validation Probes | `/validation-probes` | Automated checks against both targets |
+| Live Lab Logs | `/live-lab-logs` | Real-time Docker/Nginx log stream |
+| Lab Config Editor | `/lab-config-editor` | Edit Nginx config in the browser, apply, reload |
+| Command Tests | `/command-tests` | Validated curl commands with expected outputs |
 
-```text
-1. Open Vuln Lab and explain the weak baseline vs hardened reverse proxy.
-2. Open Validated Test Commands and run demo.ps1 all.
-3. Open Live Lab Logs with Requests only enabled and show the human-readable request timeline.
-4. Open Lab Config Editor.
-5. Toggle required headers in the form builder.
-6. Apply form to config, save, run nginx -t, restart.
-7. Re-run Website Tester or Validation Probes to prove the result changed.
+---
+
+## Recommended Classroom Flow
+
+```
+1.  Open the Attack Simulator and explain vulnerable vs hardened.
+2.  Fire attacks one by one — show the terminal output and header diff.
+3.  Open Live Lab Logs with "Requests only" mode — walk through the request timeline.
+4.  Open Lab Config Editor.
+5.  Toggle a header off in the form builder, apply, reload Nginx.
+6.  Re-run the relevant attack to show the header is now missing.
+7.  Toggle it back, reload, re-run to prove the fix.
 ```
 
-Useful lab commands:
+---
 
-```bash
-npm run lab:status
-npm run lab:logs
-npm run lab:logs:secure
-npm run lab:logs:vulnerable
-npm run lab:test:secure
-npm run lab:test:vulnerable
-npm run lab:reload
-```
+## 8-Minute Demo (Windows PowerShell)
 
-## 8-Minute Demo Command
-
-On Windows PowerShell, use the direct demo script. It prints clean before/after proof, TLS proof, active config proof, and Docker log proof:
+Run the full proof script — shows before/after headers, TLS proof, active config, and Docker logs:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\demo.ps1 all
 ```
 
-Run one section at a time:
+Run individual sections:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\demo.ps1 before
-powershell -ExecutionPolicy Bypass -File .\demo.ps1 after
-powershell -ExecutionPolicy Bypass -File .\demo.ps1 tls
-powershell -ExecutionPolicy Bypass -File .\demo.ps1 config
-powershell -ExecutionPolicy Bypass -File .\demo.ps1 logs
+.\demo.ps1 before   # Vulnerable headers
+.\demo.ps1 after    # Hardened headers
+.\demo.ps1 tls      # TLS protocol check
+.\demo.ps1 config   # Active Nginx config
+.\demo.ps1 logs     # Recent access logs
 ```
+
+---
+
+## Key Files
+
+```
+nginx-lab/nginx/conf.d/default.conf       Hardened reverse proxy config
+nginx-lab/vulnerable/conf.d/default.conf  Vulnerable baseline config
+nginx-lab/docker-compose.yml              Docker lab definition
+server/scanner-server.mjs                 Local scanner and lab API
+src/                                      React frontend
+demo.ps1                                  Windows PowerShell demo script
+```
+
+---
+
+## Production Readiness Notes
+
+This lab uses a self-signed certificate for repeatable local testing. Before deploying to production:
+
+- Replace the self-signed certificate with one from Let's Encrypt or a trusted CA.
+- Mount production certificates into the container — do not commit them to Git.
+- Keep `ssl_protocols TLSv1.3;` unless you need TLS 1.2 for legacy client support.
+- Review the CSP policy for your actual frontend and backend domains before going live.
+- Run `npm run check` (lint + typecheck + build) before every push.
+- Keep `logs/`, `.env.local`, `dist/`, `node_modules/`, and generated certificates out of Git.
+
+---
+
+## Build and Quality Checks
+
+```bash
+npm run check    # lint + typecheck + production build
+npm run build    # production build only
+npm run preview  # serve the production build locally
+```
+
+---
+
+## License
+
+Open source. See LICENSE for details.
