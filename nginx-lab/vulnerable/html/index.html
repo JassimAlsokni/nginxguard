@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Northwind Staff Portal</title>
+    <style>
+      :root {
+        --bg: #f4f7fb;
+        --panel: #ffffff;
+        --line: #d9e2ef;
+        --text: #172033;
+        --muted: #64748b;
+        --brand: #2563eb;
+        --accent: #f59e0b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Inter, Arial, sans-serif;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+      }
+      .nav {
+        width: min(1180px, calc(100% - 32px));
+        margin: 0 auto;
+        min-height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .brand { font-weight: 800; letter-spacing: -0.02em; }
+      .badge {
+        border: 1px solid #fed7aa;
+        border-radius: 999px;
+        padding: 5px 10px;
+        background: #fff7ed;
+        color: #9a3412;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      main {
+        width: min(1180px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 28px 0;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.2fr 0.8fr;
+        gap: 18px;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--panel);
+        padding: 22px;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.04);
+      }
+      h1, h2, p { margin-top: 0; }
+      h1 { margin-bottom: 10px; font-size: clamp(28px, 5vw, 46px); line-height: 1.02; }
+      h2 { margin-bottom: 12px; font-size: 19px; }
+      p { color: var(--muted); line-height: 1.6; }
+      label { display: block; margin-bottom: 7px; color: var(--muted); font-size: 13px; font-weight: 700; }
+      input, textarea {
+        width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 11px 12px;
+        color: var(--text);
+        background: #f8fafc;
+        font: inherit;
+      }
+      textarea { min-height: 88px; resize: vertical; }
+      button {
+        border: 0;
+        border-radius: 8px;
+        padding: 11px 14px;
+        background: var(--brand);
+        color: white;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .stack { display: grid; gap: 14px; }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 18px;
+      }
+      .metric {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 14px;
+        background: #f8fafc;
+      }
+      .metric strong { display: block; font-size: 22px; }
+      .metric span { color: var(--muted); font-size: 12px; }
+      .output {
+        min-height: 46px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px;
+        background: #f8fafc;
+      }
+      code {
+        display: inline-block;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 3px 6px;
+        background: #f8fafc;
+        color: #0f766e;
+        font-size: 12px;
+      }
+      .note {
+        border-left: 4px solid var(--accent);
+        padding: 10px 12px;
+        background: #fffbeb;
+        color: #92400e;
+        font-size: 13px;
+      }
+      @media (max-width: 860px) {
+        .grid, .metrics { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="nav">
+        <div class="brand">Northwind Staff Portal</div>
+        <span class="badge">Legacy HTTP deployment</span>
+      </div>
+    </header>
+
+    <main>
+      <div class="grid">
+        <section class="card">
+          <h1>Operations dashboard</h1>
+          <p>
+            Internal staff view for tickets, messages, and service notes. This page is intentionally served by the weak
+            Nginx profile so the hardened proxy can be compared against it.
+          </p>
+          <div class="metrics">
+            <div class="metric"><strong>42</strong><span>open tickets</span></div>
+            <div class="metric"><strong>8</strong><span>pending reviews</span></div>
+            <div class="metric"><strong>3</strong><span>system notices</span></div>
+          </div>
+        </section>
+
+        <section class="card stack">
+          <h2>Quick login</h2>
+          <div>
+            <label for="email">Email</label>
+            <input id="email" value="admin@example.local" />
+          </div>
+          <div>
+            <label for="password">Password</label>
+            <input id="password" type="password" value="password123" />
+          </div>
+          <button onclick="login()">Sign in</button>
+          <div id="loginStatus" class="output">Waiting for staff login.</div>
+        </section>
+      </div>
+
+      <div class="grid" style="margin-top: 18px;">
+        <section class="card stack">
+          <h2>Ticket comment preview</h2>
+          <p>Comments are rendered directly in this legacy preview panel.</p>
+          <textarea id="comment" placeholder="Example: &lt;img src=x onerror='alert(1)'&gt;"></textarea>
+          <button onclick="postComment()">Preview comment</button>
+          <div id="output" class="output"></div>
+        </section>
+
+        <section class="card stack">
+          <h2>Validation notes</h2>
+          <div class="note">
+            Header checks should show <code>Server: nginx/1.31.1</code> and <code>Access-Control-Allow-Origin: *</code>.
+          </div>
+          <p>
+            Use <code>curl.exe -I http://localhost:8082</code> for the before-state evidence, then compare it with the
+            hardened target on <code>https://localhost:8443</code>.
+          </p>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      function login() {
+        document.getElementById("loginStatus").textContent =
+          "Login request accepted by the legacy target. Repeat requests are useful for log comparison.";
+      }
+
+      function postComment() {
+        document.getElementById("output").innerHTML =
+          document.getElementById("comment").value || "No comment entered.";
+      }
+    </script>
+  </body>
+</html>

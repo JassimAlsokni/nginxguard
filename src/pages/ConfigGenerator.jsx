@@ -1,0 +1,488 @@
+import { useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import { Check, Copy, Download, Server, Shield, SlidersHorizontal, Zap } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+const profiles = {
+  production: {
+    label: "Production Hardened",
+    description: "Strict HTTPS, strong headers, rate limiting, and server version hiding.",
+    values: {
+      tlsVersion: "TLSv1.3",
+      enableHSTS: true,
+      hstsMaxAge: "63072000",
+      enableCSP: true,
+      cspMode: "balanced",
+      enableXFrame: true,
+      xFrameValue: "DENY",
+      enableXContentType: true,
+      enableReferrerPolicy: true,
+      referrerValue: "strict-origin-when-cross-origin",
+      enablePermissionsPolicy: true,
+      permissionsValue: "locked",
+      hideServerTokens: true,
+      enableRateLimit: true,
+      rateLimitRate: "10r/s",
+      rateLimitBurst: "20",
+      enableGzip: true,
+      gzipLevel: "balanced",
+    },
+  },
+  compatibility: {
+    label: "Compatibility",
+    description: "Still secure, but friendlier to older clients and mixed frontend stacks.",
+    values: {
+      tlsVersion: "TLSv1.2 TLSv1.3",
+      enableHSTS: true,
+      hstsMaxAge: "31536000",
+      enableCSP: true,
+      cspMode: "compat",
+      enableXFrame: true,
+      xFrameValue: "SAMEORIGIN",
+      enableXContentType: true,
+      enableReferrerPolicy: true,
+      referrerValue: "strict-origin-when-cross-origin",
+      enablePermissionsPolicy: true,
+      permissionsValue: "basic",
+      hideServerTokens: true,
+      enableRateLimit: true,
+      rateLimitRate: "30r/s",
+      rateLimitBurst: "60",
+      enableGzip: true,
+      gzipLevel: "balanced",
+    },
+  },
+  teaching: {
+    label: "Teaching Demo",
+    description: "A weaker profile for classroom before/after comparisons.",
+    values: {
+      tlsVersion: "TLSv1.2 TLSv1.3",
+      enableHSTS: false,
+      hstsMaxAge: "300",
+      enableCSP: false,
+      cspMode: "compat",
+      enableXFrame: false,
+      xFrameValue: "SAMEORIGIN",
+      enableXContentType: true,
+      enableReferrerPolicy: true,
+      referrerValue: "no-referrer-when-downgrade",
+      enablePermissionsPolicy: false,
+      permissionsValue: "basic",
+      hideServerTokens: false,
+      enableRateLimit: false,
+      rateLimitRate: "30r/s",
+      rateLimitBurst: "60",
+      enableGzip: true,
+      gzipLevel: "light",
+    },
+  },
+};
+
+const cspPolicies = {
+  strict:
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';",
+  balanced:
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';",
+  compat:
+    "default-src 'self' https:; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; font-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'self';",
+};
+
+const permissionsPolicies = {
+  locked: "geolocation=(), microphone=(), camera=(), payment=(), usb=(), fullscreen=(self)",
+  basic: "geolocation=(), microphone=(), camera=(), payment=()",
+  media: "geolocation=(), microphone=(self), camera=(self), payment=(), fullscreen=(self)",
+};
+
+const featureSwitches = [
+  { key: "enableHSTS", label: "HSTS", desc: "Force browsers to use HTTPS after the first trusted visit." },
+  { key: "enableCSP", label: "Content-Security-Policy", desc: "Control scripts, frames, forms, objects, and external sources." },
+  { key: "enableXFrame", label: "X-Frame-Options", desc: "Block clickjacking by preventing unwanted iframe embedding." },
+  { key: "enableXContentType", label: "X-Content-Type-Options", desc: "Stop browser MIME sniffing with nosniff." },
+  { key: "enableReferrerPolicy", label: "Referrer-Policy", desc: "Limit how much URL information leaves your site." },
+  { key: "enablePermissionsPolicy", label: "Permissions-Policy", desc: "Disable browser features your app does not need." },
+  { key: "hideServerTokens", label: "Hide Server Version", desc: "Reduce Nginx version disclosure in headers and error pages." },
+  { key: "enableRateLimit", label: "Rate Limiting", desc: "Throttle request bursts from the same client IP." },
+  { key: "enableGzip", label: "Gzip Compression", desc: "Compress text responses for faster delivery." },
+];
+
+function generateConfig(config) {
+  const lines = [];
+  lines.push("# ========================================");
+  lines.push(`# Nginx Reverse Proxy - ${config.domain}`);
+  lines.push("# Generated by NginxGuard");
+  lines.push(`# Profile: ${profiles[config.profile].label}`);
+  lines.push(`# Date: ${new Date().toISOString().split("T")[0]}`);
+  lines.push("# ========================================\n");
+
+  if (config.enableRateLimit) {
+    lines.push("# Rate limiting zone");
+    lines.push(`limit_req_zone $binary_remote_addr zone=api_limit:10m rate=${config.rateLimitRate};\n`);
+  }
+
+  lines.push("# Redirect HTTP to HTTPS");
+  lines.push("server {");
+  lines.push("    listen 80;");
+  lines.push("    listen [::]:80;");
+  lines.push(`    server_name ${config.domain} www.${config.domain};`);
+  lines.push("    return 301 https://$host$request_uri;");
+  lines.push("}\n");
+
+  lines.push("# Main HTTPS server block");
+  lines.push("server {");
+  lines.push("    listen 443 ssl;");
+  lines.push("    listen [::]:443 ssl;");
+  lines.push("    http2 on;");
+  lines.push(`    server_name ${config.domain} www.${config.domain};\n`);
+
+  lines.push("    # ---- SSL / TLS Configuration ----");
+  lines.push(`    ssl_certificate     ${config.sslCertPath};`);
+  lines.push(`    ssl_certificate_key ${config.sslKeyPath};`);
+  lines.push(`    ssl_protocols       ${config.tlsVersion};`);
+  lines.push("    ssl_prefer_server_ciphers off;");
+  lines.push("    ssl_ecdh_curve      X25519:prime256v1:secp384r1;");
+  if (config.tlsVersion === "TLSv1.3") {
+    lines.push("    ssl_ciphers         TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256;");
+  } else {
+    lines.push("    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;");
+  }
+  lines.push("    ssl_session_cache   shared:SSL:10m;");
+  lines.push("    ssl_session_timeout 1d;");
+  lines.push("    ssl_session_tickets off;");
+  lines.push("    ssl_buffer_size     4k;");
+  lines.push("    ssl_stapling on;");
+  lines.push("    ssl_stapling_verify on;");
+  lines.push(`    # ssl_trusted_certificate ${config.sslCertPath};`);
+  lines.push("    resolver 1.1.1.1 1.0.0.1 valid=300s;");
+  lines.push("    resolver_timeout 5s;\n");
+
+  lines.push("    # ---- Security Headers ----");
+  if (config.hideServerTokens) lines.push("    server_tokens off;");
+  if (config.enableHSTS) lines.push(`    add_header Strict-Transport-Security "max-age=${config.hstsMaxAge}; includeSubDomains; preload" always;`);
+  if (config.enableCSP) lines.push(`    add_header Content-Security-Policy "${cspPolicies[config.cspMode]}" always;`);
+  if (config.enableXFrame) lines.push(`    add_header X-Frame-Options "${config.xFrameValue}" always;`);
+  if (config.enableXContentType) lines.push('    add_header X-Content-Type-Options "nosniff" always;');
+  if (config.enableReferrerPolicy) lines.push(`    add_header Referrer-Policy "${config.referrerValue}" always;`);
+  if (config.enablePermissionsPolicy) lines.push(`    add_header Permissions-Policy "${permissionsPolicies[config.permissionsValue]}" always;`);
+  lines.push('    add_header X-XSS-Protection "0" always;');
+  lines.push('    add_header Cross-Origin-Opener-Policy "same-origin" always;\n');
+
+  if (config.enableGzip) {
+    lines.push("    # ---- Gzip Compression ----");
+    lines.push("    gzip on;");
+    lines.push("    gzip_vary on;");
+    lines.push("    gzip_min_length 1024;");
+    lines.push(`    gzip_comp_level ${config.gzipLevel === "light" ? "3" : config.gzipLevel === "max" ? "6" : "5"};`);
+    lines.push("    gzip_types text/plain text/css application/json application/javascript text/xml;\n");
+  }
+
+  if (config.enableRateLimit) {
+    lines.push("    # ---- Rate Limiting ----");
+    lines.push(`    limit_req zone=api_limit burst=${config.rateLimitBurst} nodelay;\n`);
+  }
+
+  lines.push("    # ---- Block Sensitive Files ----");
+  lines.push("    location ~ /\\.(?!well-known) {");
+  lines.push("        deny all;");
+  lines.push("    }");
+  lines.push("    location ~* \\.(env|git|htaccess|sql|bak|config|ini|log)$ {");
+  lines.push("        deny all;");
+  lines.push("    }\n");
+
+  lines.push("    # ---- Reverse Proxy ----");
+  lines.push("    location / {");
+  lines.push(`        proxy_pass http://${config.backendHost}:${config.backendPort};`);
+  lines.push("        proxy_http_version 1.1;");
+  lines.push("        proxy_set_header Upgrade $http_upgrade;");
+  lines.push("        proxy_set_header Connection 'upgrade';");
+  lines.push("        proxy_set_header Host $host;");
+  lines.push("        proxy_set_header X-Real-IP $remote_addr;");
+  lines.push("        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;");
+  lines.push("        proxy_set_header X-Forwarded-Proto $scheme;");
+  lines.push("        proxy_cache_bypass $http_upgrade;");
+  lines.push("        proxy_read_timeout 90;");
+  lines.push("    }");
+  lines.push("}");
+
+  return lines.join("\n");
+}
+
+export default function ConfigGenerator() {
+  const [copied, setCopied] = useState(false);
+  const [config, setConfig] = useState({
+    profile: "production",
+    domain: "example.com",
+    backendHost: "127.0.0.1",
+    backendPort: "3000",
+    sslCertPath: "/etc/letsencrypt/live/example.com/fullchain.pem",
+    sslKeyPath: "/etc/letsencrypt/live/example.com/privkey.pem",
+    ...profiles.production.values,
+  });
+
+  const configText = useMemo(() => generateConfig(config), [config]);
+  const updateConfig = (key, value) => setConfig((prev) => ({ ...prev, [key]: value }));
+
+  const applyProfile = (profile) => {
+    setConfig((prev) => ({
+      ...prev,
+      profile,
+      ...profiles[profile].values,
+    }));
+  };
+
+  const copyConfig = () => {
+    navigator.clipboard.writeText(configText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const downloadConfig = () => {
+    const blob = new Blob([configText], { type: "text/plain" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `nginx-${config.domain}.conf`;
+    a.click();
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-8 p-6 lg:p-10">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="mb-1 text-3xl font-bold text-foreground">Nginx Config Generator</h1>
+          <p className="text-muted-foreground">Choose from menus. The nginx.conf output updates automatically.</p>
+        </div>
+        <div className="rounded-lg border border-primary/20 bg-primary/10 px-4 py-2 text-xs font-medium text-primary">
+          Auto generated from form controls
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-5">
+        <div className="space-y-6 lg:col-span-2">
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            className="space-y-5 rounded-lg border border-border bg-card/80 p-6"
+          >
+            <h3 className="flex items-center gap-2 font-bold text-foreground">
+              <SlidersHorizontal className="h-4 w-4 text-primary" /> Preset & Target
+            </h3>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Config Preset</Label>
+              <Select value={config.profile} onValueChange={applyProfile}>
+                <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {Object.entries(profiles).map(([key, profile]) => (
+                    <SelectItem key={key} value={key}>{profile.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">{profiles[config.profile].description}</p>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Domain Name</Label>
+              <Input value={config.domain} onChange={(e) => updateConfig("domain", e.target.value)} className="bg-secondary/50 font-mono text-sm" />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label className="text-xs text-muted-foreground">Backend Host</Label>
+                <Input value={config.backendHost} onChange={(e) => updateConfig("backendHost", e.target.value)} className="bg-secondary/50 font-mono text-sm" />
+              </div>
+              <div className="space-y-2">
+                <Label className="text-xs text-muted-foreground">Backend Port</Label>
+                <Input value={config.backendPort} onChange={(e) => updateConfig("backendPort", e.target.value)} className="bg-secondary/50 font-mono text-sm" />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">TLS Version</Label>
+              <Select value={config.tlsVersion} onValueChange={(v) => updateConfig("tlsVersion", v)}>
+                <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="TLSv1.3">TLS 1.3 Only</SelectItem>
+                  <SelectItem value="TLSv1.2 TLSv1.3">TLS 1.2 + 1.3</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Certificate Path</Label>
+              <Input value={config.sslCertPath} onChange={(e) => updateConfig("sslCertPath", e.target.value)} className="bg-secondary/50 font-mono text-xs" />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Private Key Path</Label>
+              <Input value={config.sslKeyPath} onChange={(e) => updateConfig("sslKeyPath", e.target.value)} className="bg-secondary/50 font-mono text-xs" />
+            </div>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.08 }}
+            className="space-y-5 rounded-lg border border-border bg-card/80 p-6"
+          >
+            <h3 className="flex items-center gap-2 font-bold text-foreground">
+              <Shield className="h-4 w-4 text-primary" /> Header Menus
+            </h3>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label className="text-xs text-muted-foreground">HSTS Max Age</Label>
+                <Select value={config.hstsMaxAge} onValueChange={(v) => updateConfig("hstsMaxAge", v)} disabled={!config.enableHSTS}>
+                  <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="300">5 minutes test</SelectItem>
+                    <SelectItem value="31536000">1 year</SelectItem>
+                    <SelectItem value="63072000">2 years + preload</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label className="text-xs text-muted-foreground">X-Frame-Options</Label>
+                <Select value={config.xFrameValue} onValueChange={(v) => updateConfig("xFrameValue", v)} disabled={!config.enableXFrame}>
+                  <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="DENY">DENY</SelectItem>
+                    <SelectItem value="SAMEORIGIN">SAMEORIGIN</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">CSP Policy</Label>
+              <Select value={config.cspMode} onValueChange={(v) => updateConfig("cspMode", v)} disabled={!config.enableCSP}>
+                <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="strict">Strict app</SelectItem>
+                  <SelectItem value="balanced">Balanced app</SelectItem>
+                  <SelectItem value="compat">Compatibility mode</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Referrer-Policy</Label>
+              <Select value={config.referrerValue} onValueChange={(v) => updateConfig("referrerValue", v)} disabled={!config.enableReferrerPolicy}>
+                <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="no-referrer">no-referrer</SelectItem>
+                  <SelectItem value="strict-origin">strict-origin</SelectItem>
+                  <SelectItem value="strict-origin-when-cross-origin">strict-origin-when-cross-origin</SelectItem>
+                  <SelectItem value="same-origin">same-origin</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Permissions-Policy</Label>
+              <Select value={config.permissionsValue} onValueChange={(v) => updateConfig("permissionsValue", v)} disabled={!config.enablePermissionsPolicy}>
+                <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="locked">Locked down</SelectItem>
+                  <SelectItem value="basic">Basic disabled features</SelectItem>
+                  <SelectItem value="media">Allow own media capture</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.14 }}
+            className="space-y-4 rounded-lg border border-border bg-card/80 p-6"
+          >
+            <h3 className="flex items-center gap-2 font-bold text-foreground">
+              <Zap className="h-4 w-4 text-primary" /> Feature Switches
+            </h3>
+
+            {featureSwitches.map((toggle) => (
+              <div key={toggle.key} className="flex items-start justify-between gap-4 rounded-lg border border-border bg-secondary/20 p-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground/90">{toggle.label}</p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">{toggle.desc}</p>
+                </div>
+                <Switch checked={config[toggle.key]} onCheckedChange={(v) => updateConfig(toggle.key, v)} />
+              </div>
+            ))}
+
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <div className="space-y-2">
+                <Label className="text-xs text-muted-foreground">Rate Limit</Label>
+                <Select value={config.rateLimitRate} onValueChange={(v) => updateConfig("rateLimitRate", v)} disabled={!config.enableRateLimit}>
+                  <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="5r/s">Strict: 5 req/s</SelectItem>
+                    <SelectItem value="10r/s">Normal: 10 req/s</SelectItem>
+                    <SelectItem value="30r/s">High traffic: 30 req/s</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label className="text-xs text-muted-foreground">Burst</Label>
+                <Select value={config.rateLimitBurst} onValueChange={(v) => updateConfig("rateLimitBurst", v)} disabled={!config.enableRateLimit}>
+                  <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="10">10 requests</SelectItem>
+                    <SelectItem value="20">20 requests</SelectItem>
+                    <SelectItem value="60">60 requests</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Gzip Level</Label>
+              <Select value={config.gzipLevel} onValueChange={(v) => updateConfig("gzipLevel", v)} disabled={!config.enableGzip}>
+                <SelectTrigger className="bg-secondary/50"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="light">Light CPU</SelectItem>
+                  <SelectItem value="balanced">Balanced</SelectItem>
+                  <SelectItem value="max">More compression</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </motion.div>
+        </div>
+
+        <motion.div
+          initial={{ opacity: 0, x: 20 }}
+          animate={{ opacity: 1, x: 0 }}
+          className="lg:col-span-3"
+        >
+          <div className="sticky top-4 overflow-hidden rounded-lg border border-border bg-card/80">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/30 p-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background/60">
+                  <Server className="h-4 w-4 text-primary" />
+                </div>
+                <div>
+                  <span className="text-sm font-semibold text-foreground">nginx.conf</span>
+                  <p className="text-xs text-muted-foreground">Auto-updates from every menu and switch.</p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="ghost" size="sm" onClick={copyConfig} className="text-xs">
+                  {copied ? <Check className="mr-1 h-3 w-3" /> : <Copy className="mr-1 h-3 w-3" />}
+                  {copied ? "Copied" : "Copy"}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={downloadConfig} className="text-xs">
+                  <Download className="mr-1 h-3 w-3" /> Download
+                </Button>
+              </div>
+            </div>
+            <pre className="max-h-[78vh] overflow-auto p-6 text-xs leading-relaxed text-foreground/90">
+              {configText}
+            </pre>
+          </div>
+        </motion.div>
+      </div>
+    </div>
+  );
+}

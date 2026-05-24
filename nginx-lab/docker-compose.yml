@@ -1,0 +1,57 @@
+services:
+  certgen:
+    image: alpine:3.20
+    working_dir: /certs
+    volumes:
+      - ./certs:/certs
+    command: >
+      sh -c "if [ ! -f selfsigned.crt ] || [ ! -f selfsigned.key ]; then
+      apk add --no-cache openssl >/dev/null &&
+      openssl req -x509 -nodes -days 365 -newkey rsa:2048
+      -keyout selfsigned.key
+      -out selfsigned.crt
+      -subj '/CN=localhost/O=NginxGuard/C=US';
+      fi"
+
+  app:
+    image: node:20-alpine
+    working_dir: /app
+    volumes:
+      - ./app:/app:ro
+    command: node server.js
+    expose:
+      - "3000"
+
+  nginx:
+    image: nginx:alpine
+    environment:
+      NGINX_ENTRYPOINT_QUIET_LOGS: "1"
+    ports:
+      - "${NGINX_HTTP_PORT:-8080}:80"
+      - "${NGINX_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ./logs/secure:/var/log/nginx
+    depends_on:
+      - certgen
+      - app
+    command: >
+      sh -c "while [ ! -f /etc/nginx/certs/selfsigned.crt ] ||
+      [ ! -f /etc/nginx/certs/selfsigned.key ]; do sleep 1; done;
+      touch /var/log/nginx/access.log /var/log/nginx/error.log;
+      nginx -g 'daemon off;'"
+
+  vulnerable:
+    image: nginx:alpine
+    environment:
+      NGINX_ENTRYPOINT_QUIET_LOGS: "1"
+    ports:
+      - "${NGINX_VULN_PORT:-8082}:80"
+    volumes:
+      - ./vulnerable/conf.d:/etc/nginx/conf.d:ro
+      - ./vulnerable/html:/usr/share/nginx/html:ro
+      - ./logs/vulnerable:/var/log/nginx
+    command: >
+      sh -c "touch /var/log/nginx/access.log /var/log/nginx/error.log;
+      nginx -g 'daemon off;'"
